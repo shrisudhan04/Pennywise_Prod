@@ -208,6 +208,7 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
     var showSmsReview by remember { mutableStateOf(false) }
     var smsScanning by remember { mutableStateOf(false) }
     var showScanDaysDialog by remember { mutableStateOf(false) }
+    var showSmsTrackingDialog by remember { mutableStateOf(false) }
     var selectedScanDays by remember { mutableIntStateOf(7) }
     var smsEnabled by remember {
         mutableStateOf(activity.getSharedPreferences("settings", 0).getBoolean("sms_tracking", false))
@@ -344,7 +345,9 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
             when (page) {
                 "Home" -> DashboardPage(
                     transactions, income, expensesTotal, budgets,
-                    onNavigate = { page = it },
+                    onNavigate = { destination ->
+                        if (destination == "SMS Import") showSmsTrackingDialog = true else page = destination
+                    },
                     onRefreshSms = {
                         if (!smsEnabled) {
                             Toast.makeText(activity, "Enable SMS permission first", Toast.LENGTH_LONG).show()
@@ -366,7 +369,12 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                         rememberMerchantRule = item.smsHash.isNotBlank() && !item.manuallyAdded
                         applyCategoryToAll = false
                         showEditor = true
-                    }
+                    },
+                    onAddTransaction = { type ->
+                        openAdd()
+                        transactionType = type
+                    },
+                    onSetGoal = { page = "Analytics" }
                 )
                 "Transactions" -> TransactionsPage(
                     transactions, search, context = activity, onSearch = { search = it },
@@ -451,36 +459,26 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                     },
                     onDelete = { id -> scope.launch { recurringDao.delete(id) } }
                 )
-                "SMS Import" -> SmsPage(
-                    enabled = smsEnabled,
-                    onScan = {
-                        if (!smsEnabled) {
-                            Toast.makeText(activity, "Enable SMS permission first", Toast.LENGTH_LONG).show()
-                        } else {
-                            showScanDaysDialog = true
-                        }
-                    },
-                    onToggle = {
-                        if (!smsEnabled) {
-                            smsPermissionLauncher.launch(
-                                arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
-                            )
-                        } else {
-                            smsEnabled = false
-                            activity.getSharedPreferences("settings", 0).edit {
-                                putBoolean("sms_tracking", false)
-                            }
-                        }
-                    })
+                "SMS Import" -> {
+                    showSmsTrackingDialog = true
+                    page = "Home"
+                }
                 "Settings" -> SettingsPage(
                     smsEnabled,
-                    onSms = { page = "SMS Import" },
+                    onSms = { showSmsTrackingDialog = true },
                     onCsv = { exportCsv(activity, transactions) }
                 )
                 else -> DashboardPage(
                     transactions, income, expensesTotal, budgets,
-                    onNavigate = { page = it },
+                    onNavigate = { destination ->
+                        if (destination == "SMS Import") showSmsTrackingDialog = true else page = destination
+                    },
                     onRefreshSms = {},
+                    onAddTransaction = { type: String ->
+                        openAdd()
+                        transactionType = type
+                    },
+                    onSetGoal = { page = "Analytics" },
                     onEdit = { item ->
                         editingId = item.id
                         amountText = item.amount.toString()
@@ -499,6 +497,106 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                 )
             }
         }
+    }
+
+    if (showSmsTrackingDialog) {
+        AlertDialog(
+            onDismissRequest = { showSmsTrackingDialog = false },
+            shape = RoundedCornerShape(20.dp),
+            containerColor = Color.White,
+            tonalElevation = 0.dp,
+            titleContentColor = Ink,
+            textContentColor = Ink,
+            title = {
+                Text(
+                    "SMS auto tracking",
+                    color = Ink,
+                    fontFamily = LuxurySerif,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Scan bank and UPI SMS from a selected date range. Processing stays on this device.",
+                        color = Muted,
+                        fontFamily = LuxurySerif,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (smsEnabled) "SMS permission enabled" else "SMS permission disabled",
+                            modifier = Modifier.weight(1f),
+                            color = if (smsEnabled) Green else Coral,
+                            fontFamily = LuxurySerif,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Switch(
+                            checked = smsEnabled,
+                            onCheckedChange = {
+                                if (!smsEnabled) {
+                                    smsPermissionLauncher.launch(
+                                        arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+                                    )
+                                } else {
+                                    smsEnabled = false
+                                    activity.getSharedPreferences("settings", 0).edit {
+                                        putBoolean("sms_tracking", false)
+                                    }
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Purple,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Muted.copy(alpha = 0.35f)
+                            )
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (smsEnabled) {
+                                showSmsTrackingDialog = false
+                                showScanDaysDialog = true
+                            } else {
+                                Toast.makeText(activity, "Enable SMS permission first", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        enabled = smsEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(50.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Purple)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Choose Period & Scan SMS",
+                            fontFamily = LuxurySerif,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        "Detected transactions are shown for review before they are saved. OTP, promotional, failed and reversed messages are filtered.",
+                        color = Muted,
+                        fontFamily = LuxurySerif,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSmsTrackingDialog = false }) {
+                    Text("Close", color = Purple, fontFamily = LuxurySerif)
+                }
+            }
+        )
     }
 
     if (showScanDaysDialog) {
@@ -1002,141 +1100,385 @@ private fun DashboardPage(
     budgets: List<BudgetEntity>,
     onNavigate: (String) -> Unit,
     onRefreshSms: () -> Unit,
-    onEdit: (ExpenseEntity) -> Unit
+    onEdit: (ExpenseEntity) -> Unit,
+    onAddTransaction: (String) -> Unit,
+    onSetGoal: () -> Unit
 ) {
-    // Dashboard spending is scoped to the current calendar month.
-    val monthStart = java.util.Calendar.getInstance().apply {
-        set(java.util.Calendar.DAY_OF_MONTH, 1)
-        set(java.util.Calendar.HOUR_OF_DAY, 0)
-        set(java.util.Calendar.MINUTE, 0)
-        set(java.util.Calendar.SECOND, 0)
-        set(java.util.Calendar.MILLISECOND, 0)
+    val now = remember { System.currentTimeMillis() }
+    val monthStart = remember(now) {
+        java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
     }
     val monthStartMillis = monthStart.timeInMillis
-    val nextMonthStartMillis = (monthStart.clone() as java.util.Calendar).apply {
-        add(java.util.Calendar.MONTH, 1)
-    }.timeInMillis
-    val monthTransactions = items.filter {
-        it.transactionDate >= monthStartMillis && it.transactionDate < nextMonthStartMillis
+    val nextMonthStartMillis = remember(monthStartMillis) {
+        (monthStart.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.MONTH, 1)
+        }.timeInMillis
     }
-    val monthIncome = monthTransactions
-        .filter { it.transactionType.equals("INCOME", ignoreCase = true) }
-        .sumOf { it.amount }
-    val monthSpent = monthTransactions
-        .filter { it.transactionType.equals("EXPENSE", ignoreCase = true) }
-        .sumOf { it.amount }
+    val monthTransactions = remember(items, monthStartMillis, nextMonthStartMillis) {
+        items.filter { it.transactionDate >= monthStartMillis && it.transactionDate < nextMonthStartMillis }
+    }
+    val monthIncome = monthTransactions.filter { it.transactionType.equals("INCOME", true) }.sumOf { it.amount }
+    val monthSpent = monthTransactions.filter { it.transactionType.equals("EXPENSE", true) }.sumOf { it.amount }
     val monthNetFlow = monthIncome - monthSpent
-    val monthLabel = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date())
+    val monthLabel = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(now))
+    val topCategories = monthTransactions
+        .filter { it.transactionType.equals("EXPENSE", true) }
+        .groupBy { it.category.ifBlank { "Other" } }
+        .mapValues { (_, rows) -> rows.sumOf { it.amount } }
+        .toList()
+        .sortedByDescending { it.second }
+        .take(4)
+    val latestTransactions = items.sortedByDescending { it.transactionDate }.take(4)
+    val primaryBudget = budgets.firstOrNull()
+    val primaryBudgetSpent = primaryBudget?.let { budget ->
+        monthTransactions.filter {
+            it.transactionType.equals("EXPENSE", true) &&
+                    (budget.category == "Overall" || it.category.equals(budget.category, true))
+        }.sumOf { it.amount }
+    } ?: 0.0
+    val budgetProgress = if (primaryBudget != null && primaryBudget.amount > 0.0) {
+        (primaryBudgetSpent / primaryBudget.amount).toFloat().coerceIn(0f, 1f)
+    } else 0f
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 90.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(17.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 5.dp, bottom = 104.dp)
+    ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text("Good day 👋", color = Muted, fontFamily = LuxurySerif, fontSize = 13.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("Good day 👋", color = Color(0xFF8A786D), fontFamily = LuxurySerif, fontSize = 15.sp)
                     Text(
                         "Your finances",
                         color = Ink,
                         fontFamily = LuxurySerif,
                         fontSize = 32.sp,
-                        lineHeight = 38.sp,
-                        fontWeight = FontWeight.Medium
+                        lineHeight = 37.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    Text(monthLabel, color = Muted, fontFamily = LuxurySerif, fontSize = 14.sp)
                 }
-                IconButton(
-                    onClick = onRefreshSms,
-                    enabled = true,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .background(Color(0xFFEDE7FF), RoundedCornerShape(14.dp))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh SMS transactions",
-                        tint = Purple
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Surface(
+                        modifier = Modifier.size(42.dp).clickable { onNavigate("SMS Import") },
+                        shape = RoundedCornerShape(15.dp),
+                        color = Color.White
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = "Notifications", tint = Color(0xFF806F63))
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.size(42.dp).clickable { onRefreshSms() },
+                        shape = RoundedCornerShape(15.dp),
+                        color = Color(0xFFFFE9DC)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh SMS transactions", tint = Purple)
+                        }
+                    }
                 }
             }
         }
+
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            colors = listOf(Color(0xFFEF8756), Color(0xFFD95725), Color(0xFFB8431D))
+                        )
+                    )
+            ) {
+                // Subtle decorative bars add depth without competing with the balance.
+                Row(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    listOf(34.dp, 55.dp, 78.dp, 98.dp).forEachIndexed { index, height ->
+                        Box(
+                            Modifier
+                                .width(28.dp)
+                                .height(height)
+                                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                                .background(Color.White.copy(alpha = 0.13f + index * 0.015f))
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
                         "TOTAL SPENT THIS MONTH",
-                        color = Muted,
-                        fontFamily = LuxurySerif,
-                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontFamily = Poppins,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 1.1.sp
                     )
                     Text(
                         "₹${money(monthSpent)}",
-                        color = Coral,
+                        color = Color.White,
                         fontFamily = LuxurySerif,
-                        fontSize = 38.sp,
-                        lineHeight = 44.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = 39.sp,
+                        lineHeight = 47.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Text(monthLabel, color = Muted, fontFamily = LuxurySerif, fontSize = 11.sp)
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        SummaryMetric("Income", monthIncome, Green)
-                        SummaryMetric("Transactions", monthTransactions.size.toDouble(), Ink, isCount = true)
-                        SummaryMetric("Net flow", monthNetFlow, if (monthNetFlow >= 0) Green else Coral)
-                    }
-                }
-            }
-        }
-        item { SectionTitle("Spending trend") }
-        item { TrendBars(monthTransactions) }
-        item { SectionTitle("Budget progress") }
-        if (budgets.isEmpty()) item { Text("No budgets yet. Open Budgets to create one.", color = Muted) }
-        items(budgets.take(4)) { budget ->
-            val spent = monthTransactions.filter {
-                it.transactionType.equals("EXPENSE", ignoreCase = true) &&
-                        (budget.category == "Overall" || it.category == budget.category)
-            }.sumOf { it.amount }
-            BudgetProgress(budget.category, spent, budget.amount)
-        }
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Panel),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(imageVector = Icons.Default.Sms, contentDescription = null, tint = Purple)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Auto-detect expenses from SMS", color = Ink, fontWeight = FontWeight.Bold)
-                            Text(
-                                "Scan bank and UPI messages from a selected date range",
-                                color = Muted,
-                                fontSize = 12.sp
-                            )
+                    Spacer(Modifier.height(7.dp))
+                    Surface(
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Text(monthLabel, color = Color.White, fontFamily = Poppins, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                         }
                     }
-                    Button(onClick = { onNavigate("SMS Import") }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Search, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Scan SMS & Detect Expenses")
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(22.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = Green, modifier = Modifier.size(19.dp))
+                        Text("Income", color = Muted, fontFamily = LuxurySerif, fontSize = 13.sp)
+                        Text("₹${money(monthIncome)}", color = Green, fontFamily = LuxurySerif, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                    Box(Modifier.width(1.dp).height(48.dp).background(Color(0xFFF0E3DA)))
+                    Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = Purple, modifier = Modifier.size(19.dp))
+                        Text("Transactions", color = Muted, fontFamily = LuxurySerif, fontSize = 13.sp)
+                        Text("${monthTransactions.size}", color = Ink, fontFamily = LuxurySerif, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(Modifier.width(1.dp).height(48.dp).background(Color(0xFFF0E3DA)))
+                    Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.BarChart, contentDescription = null, tint = Coral, modifier = Modifier.size(19.dp))
+                        Text("Net flow", color = Muted, fontFamily = LuxurySerif, fontSize = 13.sp)
+                        Text(
+                            (if (monthNetFlow < 0) "−" else "") + "₹${money(kotlin.math.abs(monthNetFlow))}",
+                            color = if (monthNetFlow >= 0) Green else Coral,
+                            fontFamily = LuxurySerif,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
                     }
                 }
             }
         }
-        item { SectionTitle("Recent transactions") }
-        items(items.sortedByDescending { it.transactionDate }.take(5)) { transaction ->
-            TransactionRow(transaction, onClick = { onEdit(transaction) })
+
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Quick Actions", color = Ink, fontFamily = LuxurySerif, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    Triple("Expense", Icons.Default.Add, Color(0xFFFFE9DC)),
+                    Triple("Income", Icons.Default.AccountBalanceWallet, Color(0xFFE7F3EA)),
+                    Triple("Scan SMS", Icons.Default.Sms, Color(0xFFFFEFE5)),
+                    Triple("Set Goal", Icons.Default.Flag, Color(0xFFF0EAFE))
+                ).forEach { (label, icon, tileColor) ->
+                    Card(
+                        modifier = Modifier.weight(1f).clickable {
+                            when (label) {
+                                "Expense" -> onAddTransaction("EXPENSE")
+                                "Income" -> onAddTransaction("INCOME")
+                                "Scan SMS" -> onNavigate("SMS Import")
+                                else -> onSetGoal()
+                            }
+                        },
+                        shape = RoundedCornerShape(17.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp, horizontal = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                Modifier.size(37.dp).clip(RoundedCornerShape(13.dp)).background(tileColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(icon, contentDescription = null, tint = Purple, modifier = Modifier.size(20.dp))
+                            }
+                            Text(label, color = Ink, fontFamily = Poppins, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(21.dp)
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        "Spending Trend",
+                        color = Ink,
+                        fontFamily = LuxurySerif,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Your expenses over time",
+                        color = Muted,
+                        fontFamily = LuxurySerif,
+                        fontSize = 11.sp
+                    )
+                    DashboardMiniTrend(monthTransactions)
+                }
+            }
+        }
+
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Top Categories", color = Ink, fontFamily = LuxurySerif, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text("See Analytics  →", color = Purple, fontFamily = LuxurySerif, fontSize = 13.sp, modifier = Modifier.clickable { onNavigate("Analytics") })
+            }
+            Spacer(Modifier.height(8.dp))
+            if (topCategories.isEmpty()) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(16.dp)) {
+                    Text("Your category insights will appear here.", color = Muted, fontFamily = Poppins, fontSize = 11.sp, modifier = Modifier.padding(14.dp))
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    topCategories.forEachIndexed { index, (name, amount) ->
+                        val color = listOf(Color(0xFFE85D32), Color(0xFFB77A2B), Color(0xFF3986C8), Color(0xFFCA6680))[index % 4]
+                        Card(
+                            modifier = Modifier.weight(1f).clickable { onNavigate("Analytics") },
+                            colors = CardDefaults.cardColors(containerColor = if (index == 0) Color(0xFFFFF0E7) else Color.White),
+                            shape = RoundedCornerShape(16.dp),
+                            border = if (index == 0) BorderStroke(1.dp, Color(0xFFF4CDB8)) else null
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(30.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                                    Icon(analyticsCategoryIcon(name), contentDescription = null, tint = color, modifier = Modifier.size(17.dp))
+                                }
+                                Text(name, color = Ink, fontFamily = LuxurySerif, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("₹${money(amount)}", color = Ink, fontFamily = LuxurySerif, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Recent Transactions", color = Ink, fontFamily = LuxurySerif, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text("View All  →", color = Purple, fontFamily = LuxurySerif, fontSize = 13.sp, modifier = Modifier.clickable { onNavigate("Transactions") })
+            }
+        }
+        if (latestTransactions.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(17.dp)) {
+                    Text("No transactions yet. Add your first expense or income.", color = Muted, fontFamily = Poppins, fontSize = 11.sp, modifier = Modifier.padding(15.dp))
+                }
+            }
+        } else {
+            items(latestTransactions, key = { "home-txn-${it.id}" }) { transaction ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(15.dp)
+                ) {
+                    TransactionRow(transaction, rowVerticalPadding = 5.dp, onClick = { onEdit(transaction) })
+                }
+            }
         }
     }
 }
 
+@Composable
+private fun DashboardMiniTrend(items: List<ExpenseEntity>) {
+    val days = (4 downTo 0).map { offset ->
+        val dayStart = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            add(java.util.Calendar.DAY_OF_YEAR, -offset)
+        }
+        val start = dayStart.timeInMillis
+        val end = (dayStart.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, 1) }.timeInMillis
+        val value = items.filter {
+            it.transactionType.equals("EXPENSE", true) && it.transactionDate >= start && it.transactionDate < end
+        }.sumOf { it.amount }
+        SimpleDateFormat("EEE", Locale.getDefault()).format(Date(start)) to value
+    }
+    val maxValue = days.maxOfOrNull { it.second }?.coerceAtLeast(1.0) ?: 1.0
+    Row(
+        modifier = Modifier.fillMaxWidth().height(126.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        days.forEach { (label, amount) ->
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.72f)
+                        .height((76f * (amount / maxValue).toFloat()).coerceAtLeast(4f).dp)
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                        .background(if (amount > 0) Color(0xFFE97845) else Color(0xFFF2E7DF))
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(label.take(1), color = Muted, fontFamily = Poppins, fontSize = 9.sp)
+            }
+        }
+    }
+}
 
 @Composable
 private fun SummaryMetric(
@@ -2179,6 +2521,7 @@ private fun CategoryIconBadge(
 private fun TransactionRow(
     item: ExpenseEntity,
     inGroupedCard: Boolean = false,
+    rowVerticalPadding: androidx.compose.ui.unit.Dp = 11.dp,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
 ) {
@@ -2197,7 +2540,7 @@ private fun TransactionRow(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(vertical = 11.dp),
+            .padding(vertical = rowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
@@ -2577,7 +2920,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Add goal", fontFamily = Poppins, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Add goal", fontFamily = FontFamily(Font(R.font.cormorant_regular, FontWeight.Normal)), fontSize = 12.sp, fontWeight = FontWeight.Normal)
                         }
                     }
                 }
@@ -2764,7 +3107,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
 
         AlertDialog(
             onDismissRequest = { showAddGoalDialog = false },
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             containerColor = Color.White,
             tonalElevation = 0.dp,
             titleContentColor = Ink,
@@ -2806,7 +3149,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                 modifier = Modifier.weight(1f),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                                 color = Ink,
-                                fontFamily = Poppins,
+                                fontFamily = LuxurySerif,
                                 fontSize = 12.sp
                             )
                             Icon(
@@ -2830,7 +3173,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                         Text(
                                             cadence,
                                             color = Ink,
-                                            fontFamily = Poppins,
+                                            fontFamily = LuxurySerif,
                                             fontSize = 12.sp
                                         )
                                     },
@@ -2870,7 +3213,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                 modifier = Modifier.weight(1f),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                                 color = if (matchingCategories.isEmpty()) Muted else Ink,
-                                fontFamily = Poppins,
+                                fontFamily = LuxurySerif,
                                 fontSize = 12.sp,
                                 maxLines = 1
                             )
@@ -2895,7 +3238,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                         Text(
                                             category,
                                             color = Ink,
-                                            fontFamily = Poppins,
+                                            fontFamily = LuxurySerif,
                                             fontSize = 12.sp
                                         )
                                     },
@@ -2923,7 +3266,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                         label = {
                             Text(
                                 "Goal amount ₹",
-                                fontFamily = Poppins,
+                                fontFamily = LuxurySerif,
                                 fontSize = 12.sp
                             )
                         },
@@ -2976,7 +3319,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
             },
             dismissButton = {
                 TextButton(onClick = { showAddGoalDialog = false }) {
-                    Text("Cancel", color = Muted, fontFamily = Poppins)
+                    Text("Cancel", color = Muted, fontFamily = LuxurySerif)
                 }
             }
         )
