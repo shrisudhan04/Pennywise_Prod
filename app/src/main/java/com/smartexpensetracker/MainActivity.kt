@@ -1301,41 +1301,10 @@ private fun TransactionsPage(
             .distinctBy { it.lowercase(Locale.getDefault()) }
     }
 
-    val filtered: List<ExpenseEntity> = items
-        .filter { txn ->
-            val query = search.trim()
-            query.isEmpty() ||
-                    txn.merchant.contains(query, ignoreCase = true) ||
-                    txn.receiver.contains(query, ignoreCase = true) ||
-                    txn.category.contains(query, ignoreCase = true) ||
-                    txn.bankName.contains(query, ignoreCase = true) ||
-                    txn.transactionType.contains(query, ignoreCase = true) ||
-                    txn.paymentMethod.contains(query, ignoreCase = true) ||
-                    money(txn.amount).contains(query, ignoreCase = true)
-        }
-        .filter { txn ->
-            quickCategory == "All" || txn.category.equals(quickCategory, ignoreCase = true)
-        }
-        .filter { txn -> filterCategory == "All" || txn.category.equals(filterCategory, true) }
-        .filter { txn -> filterType == "All" || txn.transactionType.equals(filterType, true) }
-        .filter { txn ->
-            val from = filterFromDate
-            val to = filterToDate
-            (from == null || txn.transactionDate >= from) &&
-                    (to == null || txn.transactionDate < to + 86_400_000L)
-        }
-        .sortedByDescending { it.transactionDate }
-
-    // With the default "All" view and no other filters, show the current
-    // calendar month's totals. As soon as the user applies any filter, calculate
-    // the dashboard from the exact filtered transaction list instead.
-    val isDefaultAllView = quickCategory == "All" &&
-            filterCategory == "All" &&
-            filterType == "All" &&
-            search.isBlank() &&
-            filterFromDate == null &&
-            filterToDate == null
-
+    // Default Transactions view is limited to the current calendar month.
+    // When the user explicitly selects a date range, that range takes precedence
+    // and may include transactions from previous months. Category/type/search
+    // filters are then combined with the selected date range.
     val monthStartMillis = remember {
         java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.DAY_OF_MONTH, 1)
@@ -1354,7 +1323,44 @@ private fun TransactionsPage(
     val currentMonthTransactions = items.filter { txn ->
         txn.transactionDate >= monthStartMillis && txn.transactionDate < nextMonthStartMillis
     }
-    val dashboardTransactions = if (isDefaultAllView) currentMonthTransactions else filtered
+    val hasExplicitDateRange = filterFromDate != null || filterToDate != null
+    val transactionsForFilters = if (hasExplicitDateRange) items else currentMonthTransactions
+
+    val filtered: List<ExpenseEntity> = transactionsForFilters
+        .filter { txn ->
+            val query = search.trim()
+            query.isEmpty() ||
+                    txn.merchant.contains(query, ignoreCase = true) ||
+                    txn.receiver.contains(query, ignoreCase = true) ||
+                    txn.category.contains(query, ignoreCase = true) ||
+                    txn.bankName.contains(query, ignoreCase = true) ||
+                    txn.transactionType.contains(query, ignoreCase = true) ||
+                    txn.paymentMethod.contains(query, ignoreCase = true) ||
+                    money(txn.amount).contains(query, ignoreCase = true)
+        }
+        .filter { txn ->
+            quickCategory == "All" || txn.category.equals(quickCategory, ignoreCase = true)
+        }
+        .filter { txn -> filterCategory == "All" || txn.category.equals(filterCategory, true) }
+        .filter { txn -> filterType == "All" || txn.transactionType.equals(filterType, true) }
+        .filter { txn ->
+            val from = filterFromDate?.let(::filterDateStartLocalMillis)
+            val toExclusive = filterToDate?.let(::filterDateEndExclusiveLocalMillis)
+            (from == null || txn.transactionDate >= from) &&
+                    (toExclusive == null || txn.transactionDate < toExclusive)
+        }
+        .sortedByDescending { it.transactionDate }
+
+    // The default view shows the current month. Explicit date selections can
+    // expand the list to earlier months; all other filters still apply together.
+    val isDefaultAllView = quickCategory == "All" &&
+            filterCategory == "All" &&
+            filterType == "All" &&
+            search.isBlank() &&
+            filterFromDate == null &&
+            filterToDate == null
+
+    val dashboardTransactions = filtered
 
     val filteredExpenseTotal = dashboardTransactions
         .filter { it.transactionType.equals("EXPENSE", ignoreCase = true) }
@@ -1974,7 +1980,27 @@ private fun TransactionsPage(
         val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialDate)
         DatePickerDialog(
             onDismissRequest = { datePickerTarget = null },
-            colors = DatePickerDefaults.colors(containerColor = Color.White),
+            modifier = Modifier.background(Color.White, RoundedCornerShape(28.dp)),
+            colors = DatePickerDefaults.colors(
+                containerColor = Color.White,
+                titleContentColor = Ink,
+                headlineContentColor = Ink,
+                weekdayContentColor = Muted,
+                subheadContentColor = Ink,
+                yearContentColor = Ink,
+                currentYearContentColor = Purple,
+                selectedYearContainerColor = Purple,
+                selectedYearContentColor = Color.White,
+                dayContentColor = Ink,
+                disabledDayContentColor = Muted.copy(alpha = 0.38f),
+                selectedDayContainerColor = Purple,
+                selectedDayContentColor = Color.White,
+                todayContentColor = Purple,
+                todayDateBorderColor = Purple,
+                dayInSelectionRangeContainerColor = Color(0xFFFFE9DC),
+                dayInSelectionRangeContentColor = Ink,
+                dividerColor = Color(0xFFF0DCCB)
+            ),
             confirmButton = {
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { picked ->
@@ -2037,9 +2063,23 @@ private fun TransactionsPage(
                 state = datePickerState,
                 colors = DatePickerDefaults.colors(
                     containerColor = Color.White,
-                    selectedDayContainerColor = Color(0xFFE85D32),
+                    titleContentColor = Ink,
+                    headlineContentColor = Ink,
+                    weekdayContentColor = Muted,
+                    subheadContentColor = Ink,
+                    yearContentColor = Ink,
+                    currentYearContentColor = Purple,
+                    selectedYearContainerColor = Purple,
+                    selectedYearContentColor = Color.White,
+                    dayContentColor = Ink,
+                    disabledDayContentColor = Muted.copy(alpha = 0.38f),
+                    selectedDayContainerColor = Purple,
                     selectedDayContentColor = Color.White,
-                    todayDateBorderColor = Color(0xFFE85D32)
+                    todayContentColor = Purple,
+                    todayDateBorderColor = Purple,
+                    dayInSelectionRangeContainerColor = Color(0xFFFFE9DC),
+                    dayInSelectionRangeContentColor = Ink,
+                    dividerColor = Color(0xFFF0DCCB)
                 )
             )
         }
@@ -2050,6 +2090,30 @@ private fun formatFilterDate(dateMillis: Long): String {
     return SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
         timeZone = java.util.TimeZone.getTimeZone("UTC")
     }.format(Date(dateMillis))
+}
+
+// DatePicker stores selected dates as UTC-midnight millis. Convert that calendar
+// date to local midnight so transaction filtering respects the user's local day.
+private fun filterDateStartLocalMillis(dateMillis: Long): Long {
+    val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = dateMillis
+    }
+    return java.util.Calendar.getInstance().apply {
+        clear()
+        set(
+            utc.get(java.util.Calendar.YEAR),
+            utc.get(java.util.Calendar.MONTH),
+            utc.get(java.util.Calendar.DAY_OF_MONTH),
+            0, 0, 0
+        )
+    }.timeInMillis
+}
+
+private fun filterDateEndExclusiveLocalMillis(dateMillis: Long): Long {
+    return java.util.Calendar.getInstance().apply {
+        timeInMillis = filterDateStartLocalMillis(dateMillis)
+        add(java.util.Calendar.DAY_OF_MONTH, 1)
+    }.timeInMillis
 }
 
 private data class CategoryVisual(
@@ -2247,8 +2311,11 @@ private fun analyticsGoalRange(cadence: String, now: Long = System.currentTimeMi
 private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Double) {
     var selectedTab by remember { mutableStateOf("By Categories") }
     var selectedType by remember { mutableStateOf("EXPENSE") }
-    var selectedPeriod by remember { mutableStateOf("Current Month") }
-    var periodMenu by remember { mutableStateOf(false) }
+    val currentCalendar = remember { java.util.Calendar.getInstance() }
+    var selectedYear by remember { mutableIntStateOf(currentCalendar.get(java.util.Calendar.YEAR)) }
+    var selectedMonths by remember { mutableStateOf(setOf(currentCalendar.get(java.util.Calendar.MONTH) + 1)) }
+    var yearMenu by remember { mutableStateOf(false) }
+    var monthMenu by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var goals by remember { mutableStateOf(loadAnalyticsGoals(context)) }
     var showAddGoalDialog by remember { mutableStateOf(false) }
@@ -2259,29 +2326,34 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
     var goalCadenceMenu by remember { mutableStateOf(false) }
     var expandedDeleteGoalId by remember { mutableStateOf<String?>(null) }
     var selectedCategoryForTransactions by remember { mutableStateOf<String?>(null) }
+    var selectedGoalForTransactions by remember { mutableStateOf<AnalyticsGoal?>(null) }
     val availableGoalCategories = categories.filter { category ->
         goals.none { it.category == category && it.cadence == goalCadence }
     }
 
-    val now = remember { System.currentTimeMillis() }
-    val calendar = remember(now) { java.util.Calendar.getInstance().apply { timeInMillis = now } }
-    val periodStart = remember(selectedPeriod, now) {
-        java.util.Calendar.getInstance().apply {
-            timeInMillis = now
-            when (selectedPeriod) {
-                "Current Month" -> { set(java.util.Calendar.DAY_OF_MONTH, 1) }
-                "Last Month" -> { add(java.util.Calendar.MONTH, -1); set(java.util.Calendar.DAY_OF_MONTH, 1) }
-                "This Week" -> { set(java.util.Calendar.DAY_OF_WEEK, firstDayOfWeek) }
-                "Last 30 Days" -> { add(java.util.Calendar.DAY_OF_YEAR, -30) }
-                "All Time" -> { timeInMillis = 0L }
-            }
-            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-        }.timeInMillis
+    val monthLabels = remember {
+        (1..12).associateWith { month ->
+            SimpleDateFormat("MMMM", Locale.getDefault()).format(
+                java.util.Calendar.getInstance().apply { set(java.util.Calendar.MONTH, month - 1) }.time
+            )
+        }
     }
-    val filtered = remember(items, periodStart, selectedPeriod, now) {
-        items.filter { it.transactionDate >= periodStart && (selectedPeriod != "Last Month" || it.transactionDate < java.util.Calendar.getInstance().apply { timeInMillis = now; set(java.util.Calendar.DAY_OF_MONTH, 1); set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis) }
-            .sortedByDescending { it.transactionDate }
+    val availableYears = remember(items) {
+        (items.map {
+            java.util.Calendar.getInstance().apply { timeInMillis = it.transactionDate }
+                .get(java.util.Calendar.YEAR)
+        } + currentCalendar.get(java.util.Calendar.YEAR))
+            .distinct()
+            .sortedDescending()
+    }
+    val filtered = remember(items, selectedYear, selectedMonths) {
+        items.filter { transaction ->
+            val transactionCalendar = java.util.Calendar.getInstance().apply {
+                timeInMillis = transaction.transactionDate
+            }
+            transactionCalendar.get(java.util.Calendar.YEAR) == selectedYear &&
+                    transactionCalendar.get(java.util.Calendar.MONTH) + 1 in selectedMonths
+        }.sortedByDescending { it.transactionDate }
     }
     val visibleItems = filtered.filter { it.transactionType.equals(selectedType, true) }
     val visibleTotal = visibleItems.sumOf { it.amount }
@@ -2295,12 +2367,13 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
     val periodIncome = filtered.filter { it.transactionType == "INCOME" }.sumOf { it.amount }
     val periodExpense = filtered.filter { it.transactionType == "EXPENSE" }.sumOf { it.amount }
     val net = periodIncome - periodExpense
-    val animationKey = "$selectedTab-$selectedType-$selectedPeriod"
+    val selectedMonthKey = selectedMonths.sorted().joinToString(",")
+    val animationKey = "$selectedTab-$selectedType-$selectedYear-$selectedMonthKey"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(9.dp),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 100.dp)
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 100.dp)
     ) {
         item {
             Text("Analytics", color = Ink, fontFamily = LuxurySerif, fontSize = 30.sp, fontWeight = FontWeight.Medium)
@@ -2322,47 +2395,86 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
             }
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Box {
                     Surface(
-                        onClick = { periodMenu = true },
+                        onClick = { yearMenu = true },
                         shape = RoundedCornerShape(8.dp),
                         color = Color.White
                     ) {
-                        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(selectedPeriod, color = Ink, fontFamily = Poppins, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.width(5.dp)); Icon(Icons.Default.ExpandMore, null, tint = Ink, modifier = Modifier.size(18.dp))
+                        Row(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("$selectedYear", color = Ink, fontFamily = Poppins, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Icon(Icons.Default.ExpandMore, null, tint = Ink, modifier = Modifier.size(17.dp))
                         }
                     }
                     DropdownMenu(
-                        expanded = periodMenu,
-                        onDismissRequest = { periodMenu = false },
-                        modifier = Modifier.clip(RoundedCornerShape(10.dp)),
-                        shape = RoundedCornerShape(10.dp),
-                        containerColor = Color.White,
-                        tonalElevation = 2.dp
+                        expanded = yearMenu,
+                        onDismissRequest = { yearMenu = false },
+                        modifier = Modifier.background(Color.White, RoundedCornerShape(10.dp)),
+                        containerColor = Color.White
                     ) {
-                        listOf("Current Month", "Last Month", "This Week", "Last 30 Days", "All Time").forEach { period ->
-                            val isSelected = selectedPeriod == period
+                        availableYears.forEach { year ->
                             DropdownMenuItem(
-                                modifier = Modifier
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isSelected) Color(0xFFFFF1E6) else Color.Transparent),
-                                text = {
-                                    Text(
-                                        text = period,
-                                        fontFamily = Poppins,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) Color(0xFFE85D32) else Ink
+                                text = { Text(year.toString(), fontFamily = Poppins, fontSize = 12.sp, color = if (selectedYear == year) Coral else Ink) },
+                                onClick = { selectedYear = year; yearMenu = false }
+                            )
+                        }
+                    }
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        onClick = { monthMenu = true },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.White
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val monthLabel = when {
+                                selectedMonths.size == 12 -> "All months"
+                                selectedMonths.isEmpty() -> "Select months"
+                                selectedMonths.size <= 2 -> selectedMonths.sorted().joinToString(", ") { monthLabels[it].orEmpty().take(3) }
+                                else -> "${selectedMonths.size} months selected"
+                            }
+                            Text(monthLabel, modifier = Modifier.weight(1f), color = Ink, fontFamily = Poppins, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Icon(Icons.Default.ExpandMore, null, tint = Ink, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = monthMenu,
+                        onDismissRequest = { monthMenu = false },
+                        modifier = Modifier.background(Color.White, RoundedCornerShape(10.dp)).heightIn(max = 360.dp).widthIn(min = 190.dp),
+                        containerColor = Color.White
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("All months", fontFamily = Poppins, color = Ink, fontSize = 12.sp) },
+                            trailingIcon = {
+                                Checkbox(
+                                    checked = selectedMonths.size == 12,
+                                    onCheckedChange = { checked -> selectedMonths = if (checked) (1..12).toSet() else emptySet() },
+                                    colors = CheckboxDefaults.colors(checkedColor = Coral)
+                                )
+                            },
+                            onClick = { selectedMonths = if (selectedMonths.size == 12) emptySet() else (1..12).toSet() }
+                        )
+                        HorizontalDivider(color = Color(0xFFF0E6DF))
+                        monthLabels.forEach { (monthNumber, monthName) ->
+                            DropdownMenuItem(
+                                text = { Text(monthName, fontFamily = Poppins, color = Ink, fontSize = 12.sp) },
+                                trailingIcon = {
+                                    Checkbox(
+                                        checked = monthNumber in selectedMonths,
+                                        onCheckedChange = { checked ->
+                                            selectedMonths = if (checked) selectedMonths + monthNumber else selectedMonths - monthNumber
+                                        },
+                                        colors = CheckboxDefaults.colors(checkedColor = Coral)
                                     )
                                 },
                                 onClick = {
-                                    selectedPeriod = period
-                                    periodMenu = false
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                                    selectedMonths = if (monthNumber in selectedMonths) selectedMonths - monthNumber else selectedMonths + monthNumber
+                                }
                             )
                         }
                     }
@@ -2375,7 +2487,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                             shape = RoundedCornerShape(8.dp),
                             color = if (selected) Color(0xFFE85D32) else Color.White
                         ) {
-                            Text(label, modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp), color = if (selected) Color.White else Color(0xFF6F625B), fontFamily = Poppins, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp), color = if (selected) Color.White else Color(0xFF6F625B), fontFamily = Poppins, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -2505,7 +2617,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().combinedClickable(
-                                    onClick = { },
+                                    onClick = { selectedGoalForTransactions = goal },
                                     onLongClick = {
                                         expandedDeleteGoalId = if (expandedDeleteGoalId == goal.id) null else goal.id
                                     }
@@ -2519,10 +2631,10 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                    Text(goal.category, color = Ink, fontFamily = Poppins, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("${goal.cadence} goal", color = Muted, fontFamily = Poppins, fontSize = 10.sp)
+                                    Text(goal.category, color = Ink, fontFamily = LuxurySerif, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("${goal.cadence} goal", color = Muted, fontFamily = LuxurySerif, fontSize = 10.sp)
                                 }
-                                Text("₹${money(spent)} / ₹${money(goal.amount)}", color = Ink, fontFamily = Poppins, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text("₹${money(spent)} / ₹${money(goal.amount)}", color = Ink, fontFamily = LuxurySerif, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                                 if (expandedDeleteGoalId == goal.id) {
                                     IconButton(
                                         onClick = {
@@ -2548,7 +2660,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                 if (spent > goal.amount) "Goal exceeded by ₹${money(spent - goal.amount)}"
                                 else "₹${money((goal.amount - spent).coerceAtLeast(0.0))} remaining",
                                 color = if (spent > goal.amount) Coral else Muted,
-                                fontFamily = Poppins,
+                                fontFamily = LuxurySerif,
                                 fontSize = 10.sp
                             )
                         }
@@ -2616,6 +2728,20 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
         }
     }
 
+    selectedGoalForTransactions?.let { goal ->
+        val goalRange = analyticsGoalRange(goal.cadence, System.currentTimeMillis())
+        CategoryTransactionsDialog(
+            categoryName = "${goal.category} · ${goal.cadence} goal",
+            transactions = items.filter { transaction ->
+                transaction.transactionType.equals("EXPENSE", true) &&
+                        transaction.category.equals(goal.category, ignoreCase = true) &&
+                        transaction.transactionDate >= goalRange.first &&
+                        transaction.transactionDate < goalRange.second
+            },
+            onDismiss = { selectedGoalForTransactions = null }
+        )
+    }
+
     selectedCategoryForTransactions?.let { categoryName ->
         CategoryTransactionsDialog(
             categoryName = categoryName,
@@ -2657,7 +2783,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                     Text(
                         text = "Set a limit for a category and choose how often it resets.",
                         color = Muted,
-                        fontFamily = Poppins,
+                        fontFamily = LuxurySerif,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
                     )
@@ -2789,6 +2915,11 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                             goalAmount = value.filter { it.isDigit() || it == '.' }.take(12)
                         },
                         modifier = Modifier.fillMaxWidth(),
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = LuxurySerif,
+                            fontSize = 13.sp,
+                            color = Ink
+                        ),
                         label = {
                             Text(
                                 "Goal amount ₹",
@@ -2838,7 +2969,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                     Text(
                         "Save goal",
                         color = Coral,
-                        fontFamily = Poppins,
+                        fontFamily = LuxurySerif,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -3875,6 +4006,7 @@ private fun MerchantTransactionsDialog(
         val state = rememberDatePickerState(initialSelectedDateMillis = fromDate)
         DatePickerDialog(
             onDismissRequest = { showFromPicker = false },
+            modifier = Modifier.background(Color.White, RoundedCornerShape(28.dp)),
             confirmButton = {
                 TextButton(onClick = {
                     fromDate = state.selectedDateMillis
@@ -3882,14 +4014,53 @@ private fun MerchantTransactionsDialog(
                 }) { Text("Apply", color = Purple) }
             },
             dismissButton = { TextButton(onClick = { showFromPicker = false }) { Text("Cancel") } },
-            colors = DatePickerDefaults.colors(containerColor = Color.White)
-        ) { DatePicker(state) }
+            colors = DatePickerDefaults.colors(
+                containerColor = Color.White,
+                titleContentColor = Ink,
+                headlineContentColor = Ink,
+                weekdayContentColor = Muted,
+                subheadContentColor = Ink,
+                yearContentColor = Ink,
+                currentYearContentColor = Purple,
+                selectedYearContainerColor = Purple,
+                selectedYearContentColor = Color.White,
+                dayContentColor = Ink,
+                disabledDayContentColor = Muted.copy(alpha = 0.38f),
+                selectedDayContainerColor = Purple,
+                selectedDayContentColor = Color.White,
+                todayContentColor = Purple,
+                todayDateBorderColor = Purple,
+                dayInSelectionRangeContainerColor = Color(0xFFFFE9DC),
+                dayInSelectionRangeContentColor = Ink,
+                dividerColor = Color(0xFFF0DCCB)
+            )
+        ) { DatePicker(state, colors = DatePickerDefaults.colors(
+            containerColor = Color.White,
+            titleContentColor = Ink,
+            headlineContentColor = Ink,
+            weekdayContentColor = Muted,
+            subheadContentColor = Ink,
+            yearContentColor = Ink,
+            currentYearContentColor = Purple,
+            selectedYearContainerColor = Purple,
+            selectedYearContentColor = Color.White,
+            dayContentColor = Ink,
+            disabledDayContentColor = Muted.copy(alpha = 0.38f),
+            selectedDayContainerColor = Purple,
+            selectedDayContentColor = Color.White,
+            todayContentColor = Purple,
+            todayDateBorderColor = Purple,
+            dayInSelectionRangeContainerColor = Color(0xFFFFE9DC),
+            dayInSelectionRangeContentColor = Ink,
+            dividerColor = Color(0xFFF0DCCB)
+        )) }
     }
 
     if (showToPicker) {
         val state = rememberDatePickerState(initialSelectedDateMillis = toDate)
         DatePickerDialog(
             onDismissRequest = { showToPicker = false },
+            modifier = Modifier.background(Color.White, RoundedCornerShape(28.dp)),
             confirmButton = {
                 TextButton(onClick = {
                     toDate = state.selectedDateMillis
@@ -3897,8 +4068,48 @@ private fun MerchantTransactionsDialog(
                 }) { Text("Apply", color = Purple) }
             },
             dismissButton = { TextButton(onClick = { showToPicker = false }) { Text("Cancel") } },
-            colors = DatePickerDefaults.colors(containerColor = Color.White)
-        ) { DatePicker(state) }
+            colors = DatePickerDefaults.colors(
+                containerColor = Color.White,
+                titleContentColor = Ink,
+                headlineContentColor = Ink,
+                weekdayContentColor = Muted,
+                subheadContentColor = Ink,
+                yearContentColor = Ink,
+                currentYearContentColor = Purple,
+                selectedYearContainerColor = Purple,
+                selectedYearContentColor = Color.White,
+                dayContentColor = Ink,
+                disabledDayContentColor = Muted.copy(alpha = 0.38f),
+                selectedDayContainerColor = Purple,
+                selectedDayContentColor = Color.White,
+                todayContentColor = Purple,
+                todayDateBorderColor = Purple,
+                dayInSelectionRangeContainerColor = Color(0xFFFFE9DC),
+                dayInSelectionRangeContentColor = Ink,
+                dividerColor = Color(0xFFF0DCCB)
+            )
+        ) {
+            DatePicker(state, colors = DatePickerDefaults.colors(
+                containerColor = Color.White,
+                titleContentColor = Ink,
+                headlineContentColor = Ink,
+                weekdayContentColor = Muted,
+                subheadContentColor = Ink,
+                yearContentColor = Ink,
+                currentYearContentColor = Purple,
+                selectedYearContainerColor = Purple,
+                selectedYearContentColor = Color.White,
+                dayContentColor = Ink,
+                disabledDayContentColor = Muted.copy(alpha = 0.38f),
+                selectedDayContainerColor = Purple,
+                selectedDayContentColor = Color.White,
+                todayContentColor = Purple,
+                todayDateBorderColor = Purple,
+                dayInSelectionRangeContainerColor = Color(0xFFFFE9DC),
+                dayInSelectionRangeContentColor = Ink,
+                dividerColor = Color(0xFFF0DCCB)
+            ))
+        }
     }
 }
 
