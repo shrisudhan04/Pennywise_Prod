@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.Font
@@ -53,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -160,7 +164,9 @@ class MainActivity : ComponentActivity() {
                     labelSmall = Typography().labelSmall.copy(fontFamily = LuxurySerif)
                 )
             ) {
-                TrackerApp(database, this)
+                CompositionLocalProvider(LocalRippleConfiguration provides null) {
+                    TrackerApp(database, this)
+                }
             }
         }
     }
@@ -299,12 +305,12 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("Home", "Transactions", "Analytics", "Budgets").forEach { destination ->
+                    listOf("Home", "Transactions", "Analytics", "Merchants").forEach { destination ->
                         val icon = when (destination) {
                             "Home"         -> Icons.Default.Home
                             "Transactions" -> Icons.AutoMirrored.Filled.ReceiptLong
                             "Analytics"    -> Icons.Default.BarChart
-                            else           -> Icons.Default.AccountBalanceWallet
+                            else           -> Icons.Default.Storefront
                         }
                         val selected = page == destination
                         Box(
@@ -403,7 +409,28 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                     onDelete = { id -> scope.launch { budgetDao.delete(id) } }
                 )
                 "Categories" -> CategoriesPage(transactions)
-                "Merchants" -> MerchantsPage(transactions)
+                "Merchants" -> MerchantsPage(
+                    items = transactions,
+                    onGroup = { merchantNames, selectedCategory ->
+                        scope.launch {
+                            merchantNames.forEach { merchant ->
+                                saveMerchantCategoryRule(activity, merchant, selectedCategory)
+                            }
+                            val targetKeys = merchantNames.map { normalizeMerchantName(it) }.toSet()
+                            transactions.filter { normalizeMerchantName(it.merchant) in targetKeys }
+                                .forEach { transaction ->
+                                    if (transaction.category != selectedCategory) {
+                                        dao.update(transaction.copy(category = selectedCategory))
+                                    }
+                                }
+                            Toast.makeText(
+                                activity,
+                                "${merchantNames.size} merchant(s) grouped as $selectedCategory",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                )
                 "Recurring" -> RecurringPage(
                     recurring, recurringTitle, { recurringTitle = it },
                     recurringAmount, { recurringAmount = it },
@@ -478,7 +505,7 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
         AlertDialog(
             onDismissRequest = { showScanDaysDialog = false },
             shape = RoundedCornerShape(16.dp),
-            containerColor = Color(0xFFFFF8F0),
+            containerColor = Color.White,
             title = { Text("Scan SMS history") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -517,7 +544,7 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
         AlertDialog(
             onDismissRequest = { showSmsReview = false },
             shape = RoundedCornerShape(16.dp),
-            containerColor = Color(0xFFFFF8F0),
+            containerColor = Color.White,
             title = { Text("Review detected transactions (${detectedSms.size})") },
             text = {
                 if (detectedSms.isEmpty()) {
@@ -564,7 +591,7 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
         AlertDialog(
             onDismissRequest = { showEditor = false },
             shape = RoundedCornerShape(18.dp),
-            containerColor = Color(0xFFFFF8F0),
+            containerColor = Color.White,
             titleContentColor = Color(0xFF0B1F3A),
             textContentColor = Color(0xFF202235),
             title = {
@@ -785,7 +812,7 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                             modifier = Modifier
                                 .exposedDropdownSize(matchTextFieldWidth = true)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(paleViolet)
+                                .background(Color.White)
                                 .heightIn(max = 300.dp)
                                 .padding(5.dp)
                         ) {
@@ -919,6 +946,7 @@ private fun TrackerApp(db: ExpenseDatabase, activity: ComponentActivity) {
                                     ?: editedTransaction?.merchant.orEmpty()).trim()
 
                                 if (targetReceiver.isNotBlank()) {
+                                    saveMerchantCategoryRule(activity, targetReceiver, category)
                                     transactions.forEach { transaction ->
                                         val transactionReceiver = (transaction.receiver.takeIf { it.isNotBlank() }
                                             ?: transaction.merchant).trim()
@@ -1411,7 +1439,7 @@ private fun TransactionsPage(
                                 expanded = showMoreMenu,
                                 onDismissRequest = { showMoreMenu = false },
                                 modifier = Modifier
-                                    .background(Color(0xFFFFF8F0), RoundedCornerShape(12.dp))
+                                    .background(Color.White, RoundedCornerShape(12.dp))
                                     .border(1.dp, Color(0xFFF0DCCB), RoundedCornerShape(12.dp))
                             ) {
                                 DropdownMenuItem(
@@ -1632,7 +1660,7 @@ private fun TransactionsPage(
         AlertDialog(
             onDismissRequest = { showDeleteAllDialog = false },
             shape = RoundedCornerShape(16.dp),
-            containerColor = Color(0xFFFFF8F0),
+            containerColor = Color.White,
             title = { Text("Delete all transactions?") },
             text = { Text("This action cannot be undone.") },
             confirmButton = {
@@ -1653,7 +1681,7 @@ private fun TransactionsPage(
         AlertDialog(
             onDismissRequest = { showBulkDeleteDialog = false },
             shape = RoundedCornerShape(16.dp),
-            containerColor = Color(0xFFFFF8F0),
+            containerColor = Color.White,
             title = { Text("Delete selected transactions?") },
             text = { Text("Delete ${selectedIds.size} selected transaction(s)?") },
             confirmButton = {
@@ -1681,7 +1709,7 @@ private fun TransactionsPage(
                     .fillMaxWidth(0.94f)
                     .height(filterPopupHeight)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFFFFF8F0))
+                    .background(Color.White)
                     .padding(top = 16.dp)
             ) {
                 var categoryMenuExpanded by remember { mutableStateOf(false) }
@@ -1861,7 +1889,7 @@ private fun TransactionsPage(
                                 modifier = Modifier
                                     .heightIn(max = 280.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFFFF1E6))
+                                    .background(Color.White)
                                     .padding(6.dp)
                             ) {
                                 val matchingCategories = (listOf("All") + categories).distinct().filter {
@@ -1946,6 +1974,7 @@ private fun TransactionsPage(
         val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialDate)
         DatePickerDialog(
             onDismissRequest = { datePickerTarget = null },
+            colors = DatePickerDefaults.colors(containerColor = Color.White),
             confirmButton = {
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { picked ->
@@ -2007,7 +2036,7 @@ private fun TransactionsPage(
             DatePicker(
                 state = datePickerState,
                 colors = DatePickerDefaults.colors(
-                    containerColor = Color(0xFFFFF8F0),
+                    containerColor = Color.White,
                     selectedDayContainerColor = Color(0xFFE85D32),
                     selectedDayContentColor = Color.White,
                     todayDateBorderColor = Color(0xFFE85D32)
@@ -2023,22 +2052,24 @@ private fun formatFilterDate(dateMillis: Long): String {
     }.format(Date(dateMillis))
 }
 
-@Composable
-private fun TransactionRow(
-    item: ExpenseEntity,
-    inGroupedCard: Boolean = false,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit = {}
-) {
-    val isIncome = item.transactionType == "INCOME"
-    val categoryLower = item.category.lowercase(Locale.getDefault())
-    val accent = when {
+private data class CategoryVisual(
+    val icon: ImageVector,
+    val tint: Color
+)
+
+private fun categoryVisual(category: String, isIncome: Boolean = false): CategoryVisual {
+    val categoryLower = category.lowercase(Locale.getDefault())
+    val tint = when {
         isIncome -> Color(0xFF258A55)
         "food" in categoryLower || "dining" in categoryLower -> Color(0xFFE66A3C)
         "transport" in categoryLower || "travel" in categoryLower -> Color(0xFF3979C8)
         "shopping" in categoryLower -> Color(0xFF8063C9)
         "bill" in categoryLower || "utility" in categoryLower -> Color(0xFF398AAB)
         "health" in categoryLower -> Color(0xFFD65C72)
+        "education" in categoryLower -> Color(0xFF8A68B5)
+        "grocer" in categoryLower -> Color(0xFF39966A)
+        "rent" in categoryLower || "home" in categoryLower -> Color(0xFFB47A42)
+        "entertain" in categoryLower -> Color(0xFFB05C9B)
         else -> Color(0xFF6D78A0)
     }
     val icon = when {
@@ -2048,8 +2079,49 @@ private fun TransactionRow(
         "shopping" in categoryLower -> Icons.Default.ShoppingBag
         "bill" in categoryLower || "utility" in categoryLower -> Icons.Default.ReceiptLong
         "health" in categoryLower -> Icons.Default.MedicalServices
+        "education" in categoryLower -> Icons.Default.School
+        "grocer" in categoryLower -> Icons.Default.LocalGroceryStore
+        "rent" in categoryLower || "home" in categoryLower -> Icons.Default.Home
+        "entertain" in categoryLower -> Icons.Default.Movie
         else -> Icons.AutoMirrored.Filled.ReceiptLong
     }
+    return CategoryVisual(icon, tint)
+}
+
+@Composable
+private fun CategoryIconBadge(
+    category: String,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 38.dp
+) {
+    val visual = categoryVisual(category)
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(50),
+        color = visual.tint.copy(alpha = 0.12f)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = visual.icon,
+                contentDescription = category,
+                tint = visual.tint,
+                modifier = Modifier.size(size * 0.52f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransactionRow(
+    item: ExpenseEntity,
+    inGroupedCard: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
+) {
+    val isIncome = item.transactionType == "INCOME"
+    val visual = categoryVisual(item.category, isIncome)
+    val accent = visual.tint
+    val icon = visual.icon
     val timeLabel = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(item.transactionDate))
     val merchant = item.receiver.ifBlank { item.merchant.ifBlank { item.bankName.ifBlank { "Transaction" } } }
     val detail = buildString {
@@ -2099,12 +2171,97 @@ private fun TransactionRow(
         )
     }
 }
+
+private data class AnalyticsGoal(
+    val id: String,
+    val category: String,
+    val amount: Double,
+    val cadence: String
+)
+
+private const val ANALYTICS_GOALS_PREFS = "pennywise_analytics_goals"
+private const val ANALYTICS_GOALS_KEY = "goals_json"
+
+private fun loadAnalyticsGoals(context: Context): List<AnalyticsGoal> {
+    return try {
+        val raw = context.getSharedPreferences(ANALYTICS_GOALS_PREFS, Context.MODE_PRIVATE)
+            .getString(ANALYTICS_GOALS_KEY, "[]") ?: "[]"
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val amount = item.optDouble("amount", 0.0)
+            if (amount <= 0.0) null else AnalyticsGoal(
+                id = item.optString("id"),
+                category = item.optString("category", "Other"),
+                amount = amount,
+                cadence = item.optString("cadence", "Monthly")
+            )
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveAnalyticsGoals(context: Context, goals: List<AnalyticsGoal>) {
+    val array = JSONArray()
+    goals.forEach { goal ->
+        array.put(JSONObject().apply {
+            put("id", goal.id)
+            put("category", goal.category)
+            put("amount", goal.amount)
+            put("cadence", goal.cadence)
+        })
+    }
+    context.getSharedPreferences(ANALYTICS_GOALS_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(ANALYTICS_GOALS_KEY, array.toString()).apply()
+}
+
+private fun analyticsGoalRange(cadence: String, now: Long = System.currentTimeMillis()): Pair<Long, Long> {
+    val start = java.util.Calendar.getInstance().apply {
+        timeInMillis = now
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+        when (cadence) {
+            "Daily" -> Unit
+            "Weekly" -> {
+                val day = get(java.util.Calendar.DAY_OF_WEEK)
+                val diff = (day - java.util.Calendar.MONDAY + 7) % 7
+                add(java.util.Calendar.DAY_OF_MONTH, -diff)
+            }
+            else -> set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+    }
+    val end = (start.clone() as java.util.Calendar).apply {
+        when (cadence) {
+            "Daily" -> add(java.util.Calendar.DAY_OF_MONTH, 1)
+            "Weekly" -> add(java.util.Calendar.DAY_OF_MONTH, 7)
+            else -> add(java.util.Calendar.MONTH, 1)
+        }
+    }
+    return start.timeInMillis to end.timeInMillis
+}
+
 @Composable
 private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Double) {
     var selectedTab by remember { mutableStateOf("By Categories") }
     var selectedType by remember { mutableStateOf("EXPENSE") }
     var selectedPeriod by remember { mutableStateOf("Current Month") }
     var periodMenu by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var goals by remember { mutableStateOf(loadAnalyticsGoals(context)) }
+    var showAddGoalDialog by remember { mutableStateOf(false) }
+    var goalCategory by remember { mutableStateOf(categories.first()) }
+    var goalCadence by remember { mutableStateOf("Monthly") }
+    var goalAmount by remember { mutableStateOf("") }
+    var goalCategoryMenu by remember { mutableStateOf(false) }
+    var goalCadenceMenu by remember { mutableStateOf(false) }
+    var expandedDeleteGoalId by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryForTransactions by remember { mutableStateOf<String?>(null) }
+    val availableGoalCategories = categories.filter { category ->
+        goals.none { it.category == category && it.cadence == goalCadence }
+    }
 
     val now = remember { System.currentTimeMillis() }
     val calendar = remember(now) { java.util.Calendar.getInstance().apply { timeInMillis = now } }
@@ -2138,10 +2295,11 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
     val periodIncome = filtered.filter { it.transactionType == "INCOME" }.sumOf { it.amount }
     val periodExpense = filtered.filter { it.transactionType == "EXPENSE" }.sumOf { it.amount }
     val net = periodIncome - periodExpense
+    val animationKey = "$selectedTab-$selectedType-$selectedPeriod"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 100.dp)
     ) {
         item {
@@ -2230,14 +2388,14 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(if (selectedType == "EXPENSE") "Total Expenses" else "Total Income", color = Muted, fontFamily = Poppins, fontSize = 12.sp)
-                            Text("₹${money(visibleTotal)}", color = Ink, fontFamily = LuxurySerif, fontSize = 34.sp, fontWeight = FontWeight.Medium)
+                            AnimatedAnalyticsAmount(visibleTotal, animationKey, color = Ink, fontSize = 32.sp)
                             Spacer(Modifier.height(10.dp))
                             if (categoryTotals.isEmpty() || visibleTotal <= 0.0) {
                                 Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
                                     Text("No ${if (selectedType == "EXPENSE") "expenses" else "income"} in this period", color = Muted, fontFamily = Poppins, fontSize = 12.sp)
                                 }
                             } else {
-                                PennywiseDonutChart(values = categoryTotals.map { it.second }, colors = categoryTotals.indices.map { palette[it % palette.size] })
+                                PennywiseDonutChart(values = categoryTotals.map { it.second }, colors = categoryTotals.indices.map { palette[it % palette.size] }, animationKey = animationKey)
                             }
                         }
                     }
@@ -2251,7 +2409,14 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                             }
                             categoryTotals.forEachIndexed { index, (name, amount) ->
                                 val percent = if (visibleTotal > 0) amount / visibleTotal * 100.0 else 0.0
-                                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectedCategoryForTransactions = name }
+                                        .padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(palette[index % palette.size].copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
                                         Icon(analyticsCategoryIcon(name), null, tint = palette[index % palette.size], modifier = Modifier.size(19.dp))
                                     }
@@ -2259,32 +2424,134 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(name, color = Ink, fontFamily = Poppins, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                             Spacer(Modifier.width(7.dp))
-                                            Text("${percent.toInt()}%", color = Muted, fontFamily = Poppins, fontSize = 11.sp)
+                                            AnimatedAnalyticsPercent(percent, animationKey)
                                         }
                                         Spacer(Modifier.height(5.dp))
                                         val targetProgress = (percent / 100.0).toFloat().coerceIn(0f, 1f)
-                                        val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
-                                            targetValue = targetProgress,
-                                            animationSpec = androidx.compose.animation.core.tween(
-                                                durationMillis = 850,
-                                                easing = androidx.compose.animation.core.FastOutSlowInEasing
-                                            ),
-                                            label = "categoryProgress-$index"
-                                        )
+                                        val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+                                        androidx.compose.runtime.LaunchedEffect(animationKey, targetProgress) {
+                                            progress.snapTo(0f)
+                                            progress.animateTo(targetProgress, androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                        }
+                                        val animatedProgress = progress.value
                                         LinearProgressIndicator(progress = { animatedProgress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp)), color = palette[index % palette.size], trackColor = Color(0xFFF4EEE9))
                                     }
-                                    Text("₹${money(amount)}", color = Ink, fontFamily = LuxurySerif, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 10.dp))
+                                    AnimatedAnalyticsAmount(amount, animationKey, color = Ink, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
                                 }
                                 if (index != categoryTotals.lastIndex) HorizontalDivider(color = Color(0xFFF3ECE6))
                             }
                         }
                     }
                 }
-                item { Text("Recent transactions", color = Ink, fontFamily = LuxurySerif, fontSize = 20.sp) }
-                if (visibleItems.isEmpty()) item { EmptyAnalyticsCard("No transactions found for this period.") }
-                items(visibleItems.take(5), key = { "analytics-${it.id}" }) { txn ->
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.padding(horizontal = 14.dp)) { TransactionRow(txn, onClick = {}) }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Goals", color = Ink, fontFamily = LuxurySerif, fontSize = 21.sp)
+                        Button(
+                            onClick = {
+                                goalAmount = ""
+                                goalCadence = "Monthly"
+                                goalCategory = categories.firstOrNull { category ->
+                                    goals.none { it.category == category && it.cadence == "Monthly" }
+                                } ?: categories.first()
+                                showAddGoalDialog = true
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Coral)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Add goal", fontFamily = Poppins, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (goals.isEmpty()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Panel),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                "Set a daily, weekly or monthly spending goal to track your progress.",
+                                color = Muted,
+                                fontFamily = Poppins,
+                                fontSize = 12.sp,
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            )
+                        }
+                    }
+                }
+                items(goals, key = { "goal-${it.id}" }) { goal ->
+                    val range = analyticsGoalRange(goal.cadence, System.currentTimeMillis())
+                    val spent = items.asSequence()
+                        .filter { it.transactionType.equals("EXPENSE", true) }
+                        .filter { it.category.equals(goal.category, true) }
+                        .filter { it.transactionDate >= range.first && it.transactionDate < range.second }
+                        .sumOf { it.amount }
+                    val ratio = (spent / goal.amount).toFloat().coerceIn(0f, 1f)
+                    val progress = remember(goal.id) { androidx.compose.animation.core.Animatable(0f) }
+                    androidx.compose.runtime.LaunchedEffect(goal.id, spent, goal.amount) {
+                        progress.snapTo(0f)
+                        progress.animateTo(ratio, androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Panel),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().combinedClickable(
+                                    onClick = { },
+                                    onLongClick = {
+                                        expandedDeleteGoalId = if (expandedDeleteGoalId == goal.id) null else goal.id
+                                    }
+                                ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    analyticsCategoryIcon(goal.category),
+                                    contentDescription = goal.category,
+                                    tint = Coral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                    Text(goal.category, color = Ink, fontFamily = Poppins, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("${goal.cadence} goal", color = Muted, fontFamily = Poppins, fontSize = 10.sp)
+                                }
+                                Text("₹${money(spent)} / ₹${money(goal.amount)}", color = Ink, fontFamily = Poppins, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                if (expandedDeleteGoalId == goal.id) {
+                                    IconButton(
+                                        onClick = {
+                                            goals = goals.filterNot { it.id == goal.id }
+                                            saveAnalyticsGoals(context, goals)
+                                            expandedDeleteGoalId = null
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete goal", tint = Coral, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { progress.value },
+                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(8.dp)),
+                                color = if (spent > goal.amount) Coral else Green,
+                                trackColor = Color(0xFFF0E9E3)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                if (spent > goal.amount) "Goal exceeded by ₹${money(spent - goal.amount)}"
+                                else "₹${money((goal.amount - spent).coerceAtLeast(0.0))} remaining",
+                                color = if (spent > goal.amount) Coral else Muted,
+                                fontFamily = Poppins,
+                                fontSize = 10.sp
+                            )
+                        }
                     }
                 }
             }
@@ -2296,7 +2563,7 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                             Text("Spending dynamics", color = Ink, fontFamily = LuxurySerif, fontSize = 20.sp)
                             Text("Daily ${if (selectedType == "EXPENSE") "expenses" else "income"}", color = Muted, fontFamily = Poppins, fontSize = 11.sp)
                             Spacer(Modifier.height(18.dp))
-                            AnalyticsTrendChart(visibleItems)
+                            AnalyticsTrendChart(visibleItems, animationKey)
                         }
                     }
                 }
@@ -2305,9 +2572,9 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                         Column(Modifier.padding(18.dp)) {
                             Text("Top categories", color = Ink, fontFamily = LuxurySerif, fontSize = 20.sp)
                             categoryTotals.take(5).forEachIndexed { index, entry ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(entry.first, color = Ink, fontFamily = Poppins, fontSize = 12.sp)
-                                    Text("₹${money(entry.second)}", color = Ink, fontFamily = LuxurySerif, fontSize = 14.sp)
+                                    AnimatedAnalyticsAmount(entry.second, animationKey, color = Ink, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -2335,11 +2602,12 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
                             }
                             Spacer(Modifier.height(14.dp))
                             val expenseRatio = if (periodIncome > 0) (periodExpense / periodIncome).toFloat().coerceIn(0f, 1f) else 0f
-                            val animatedExpenseRatio by androidx.compose.animation.core.animateFloatAsState(
-                                targetValue = expenseRatio,
-                                animationSpec = androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                label = "expenseIncomeRatio"
-                            )
+                            val ratioAnimation = remember { androidx.compose.animation.core.Animatable(0f) }
+                            androidx.compose.runtime.LaunchedEffect(animationKey, expenseRatio) {
+                                ratioAnimation.snapTo(0f)
+                                ratioAnimation.animateTo(expenseRatio, androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                            }
+                            val animatedExpenseRatio = ratioAnimation.value
                             LinearProgressIndicator(progress = { animatedExpenseRatio }, modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(8.dp)), color = Coral, trackColor = Color(0xFFE5F2EB))
                         }
                     }
@@ -2347,45 +2615,353 @@ private fun AnalyticsPage(items: List<ExpenseEntity>, income: Double, total: Dou
             }
         }
     }
+
+    selectedCategoryForTransactions?.let { categoryName ->
+        CategoryTransactionsDialog(
+            categoryName = categoryName,
+            transactions = visibleItems.filter {
+                it.category.equals(categoryName, ignoreCase = true)
+            },
+            onDismiss = { selectedCategoryForTransactions = null }
+        )
+    }
+
+    if (showAddGoalDialog) {
+        val matchingCategories = categories.filter { category ->
+            goals.none { it.category == category && it.cadence == goalCadence }
+        }
+        LaunchedEffect(goalCadence, goals) {
+            if (goalCategory !in matchingCategories && matchingCategories.isNotEmpty()) {
+                goalCategory = matchingCategories.first()
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showAddGoalDialog = false },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = Color.White,
+            tonalElevation = 0.dp,
+            titleContentColor = Ink,
+            textContentColor = Ink,
+            title = {
+                Text(
+                    text = "Add spending goal",
+                    color = Ink,
+                    fontFamily = LuxurySerif,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Set a limit for a category and choose how often it resets.",
+                        color = Muted,
+                        fontFamily = Poppins,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+
+                    // Frequency selector styled to match the Group Merchants popup.
+                    Box {
+                        OutlinedButton(
+                            onClick = { goalCadenceMenu = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFE8D8CC)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = Ink
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = goalCadence,
+                                modifier = Modifier.weight(1f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                                color = Ink,
+                                fontFamily = Poppins,
+                                fontSize = 12.sp
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Choose goal frequency",
+                                tint = Muted
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = goalCadenceMenu,
+                            onDismissRequest = { goalCadenceMenu = false },
+                            modifier = Modifier
+                                .background(Color.White, RoundedCornerShape(10.dp))
+                                .heightIn(max = 220.dp)
+                                .widthIn(min = 190.dp),
+                            containerColor = Color.White
+                        ) {
+                            listOf("Daily", "Weekly", "Monthly").forEach { cadence ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            cadence,
+                                            color = Ink,
+                                            fontFamily = Poppins,
+                                            fontSize = 12.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        goalCadence = cadence
+                                        goalCadenceMenu = false
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Category selector only offers categories without a goal
+                    // for the currently selected reset frequency.
+                    Box {
+                        OutlinedButton(
+                            onClick = { goalCategoryMenu = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = matchingCategories.isNotEmpty(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFE8D8CC)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = Ink,
+                                disabledContainerColor = Color.White,
+                                disabledContentColor = Muted
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = if (matchingCategories.isEmpty()) {
+                                    "All categories already have a $goalCadence goal"
+                                } else {
+                                    goalCategory
+                                },
+                                modifier = Modifier.weight(1f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                                color = if (matchingCategories.isEmpty()) Muted else Ink,
+                                fontFamily = Poppins,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                            Icon(
+                                Icons.Default.ArrowDropDown,
+                                contentDescription = "Choose category",
+                                tint = Muted
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = goalCategoryMenu,
+                            onDismissRequest = { goalCategoryMenu = false },
+                            modifier = Modifier
+                                .background(Color.White, RoundedCornerShape(10.dp))
+                                .heightIn(max = 250.dp)
+                                .widthIn(min = 210.dp),
+                            containerColor = Color.White
+                        ) {
+                            matchingCategories.forEach { category ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            category,
+                                            color = Ink,
+                                            fontFamily = Poppins,
+                                            fontSize = 12.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        goalCategory = category
+                                        goalCategoryMenu = false
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = goalAmount,
+                        onValueChange = { value ->
+                            goalAmount = value.filter { it.isDigit() || it == '.' }.take(12)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                "Goal amount ₹",
+                                fontFamily = Poppins,
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White,
+                            disabledContainerColor = Color.White,
+                            focusedBorderColor = Coral,
+                            unfocusedBorderColor = Color(0xFFE8D8CC),
+                            focusedLabelColor = Coral,
+                            unfocusedLabelColor = Muted,
+                            cursorColor = Coral,
+                            focusedTextColor = Ink,
+                            unfocusedTextColor = Ink
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = matchingCategories.isNotEmpty() &&
+                            (goalAmount.toDoubleOrNull() ?: 0.0) > 0.0,
+                    onClick = {
+                        val amount = goalAmount.toDoubleOrNull() ?: 0.0
+                        if (amount > 0.0 &&
+                            goals.none { it.category == goalCategory && it.cadence == goalCadence }
+                        ) {
+                            goals = goals + AnalyticsGoal(
+                                UUID.randomUUID().toString(),
+                                goalCategory,
+                                amount,
+                                goalCadence
+                            )
+                            saveAnalyticsGoals(context, goals)
+                            goalAmount = ""
+                            showAddGoalDialog = false
+                        }
+                    }
+                ) {
+                    Text(
+                        "Save goal",
+                        color = Coral,
+                        fontFamily = Poppins,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddGoalDialog = false }) {
+                    Text("Cancel", color = Muted, fontFamily = Poppins)
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun PennywiseDonutChart(values: List<Double>, colors: List<Color>) {
-    val chartProgress by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.tween(
-            durationMillis = 1100,
-            easing = androidx.compose.animation.core.FastOutSlowInEasing
-        ),
-        label = "donutChartReveal"
-    )
+private fun PennywiseDonutChart(values: List<Double>, colors: List<Color>, animationKey: String) {
+    val chartAnimation = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(animationKey, values) {
+        chartAnimation.snapTo(0f)
+        chartAnimation.animateTo(
+            1f,
+            animationSpec = androidx.compose.animation.core.tween(
+                durationMillis = 1100,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing
+            )
+        )
+    }
+    val chartProgress = chartAnimation.value
     Box(Modifier.size(220.dp), contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
             val stroke = 28.dp.toPx()
             val total = values.sum().coerceAtLeast(0.01)
             var angle = -90f
             values.forEachIndexed { index, value ->
-                val sweep = (value / total * 360.0).toFloat().coerceAtLeast(0f) * chartProgress
-                drawArc(color = colors[index], startAngle = angle + 2.5f, sweepAngle = (sweep - 5f).coerceAtLeast(0f), useCenter = false, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Butt))
-                angle += sweep
+                val fullSweep = (value / total * 360.0).toFloat().coerceAtLeast(0f)
+                val animatedSweep = fullSweep * chartProgress
+                drawArc(color = colors[index], startAngle = angle + 2.5f, sweepAngle = (animatedSweep - 5f).coerceAtLeast(0f), useCenter = false, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Butt))
+                angle += fullSweep
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("CATEGORIES", color = Muted, fontFamily = Poppins, fontSize = 9.sp, letterSpacing = 1.sp)
-            Text("${values.size}", color = Ink, fontFamily = LuxurySerif, fontSize = 30.sp)
+            AnimatedAnalyticsCount(values.size, animationKey)
             Text("tracked", color = Muted, fontFamily = Poppins, fontSize = 10.sp)
         }
     }
 }
 
 @Composable
+private fun AnimatedAnalyticsAmount(
+    value: Double,
+    animationKey: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier
+) {
+    val animated = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(animationKey, value) {
+        animated.snapTo(0f)
+        animated.animateTo(
+            value.toFloat(),
+            androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        )
+    }
+    Text(
+        text = "₹${money(animated.value.toDouble())}",
+        modifier = modifier,
+        color = color,
+        fontFamily = LuxurySerif,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun AnimatedAnalyticsCount(value: Int, animationKey: String) {
+    val animated = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(animationKey, value) {
+        animated.snapTo(0f)
+        animated.animateTo(value.toFloat(), androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    Text("${animated.value.toInt()}", color = Ink, fontFamily = LuxurySerif, fontSize = 30.sp)
+}
+
+@Composable
+private fun AnimatedAnalyticsPercent(value: Double, animationKey: String) {
+    val animated = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(animationKey, value) {
+        animated.snapTo(0f)
+        animated.animateTo(value.toFloat(), androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    Text("${animated.value.toInt()}%", color = Muted, fontFamily = Poppins, fontSize = 11.sp)
+}
+
+@Composable
+private fun AnimatedAnalyticsCompactNumber(value: Double, animationKey: String, color: Color) {
+    val animated = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(animationKey, value) {
+        animated.snapTo(0f)
+        animated.animateTo(value.toFloat(), androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    Text(
+        if (value > 0) "${String.format(Locale.US, "%.1f", animated.value)}k" else "–",
+        color = color,
+        fontFamily = Poppins,
+        fontSize = 8.sp,
+        maxLines = 1
+    )
+}
+
+@Composable
 private fun AnalyticsSummaryCard(label1: String, value1: Double, label2: String, value2: Double, label3: String, value3: Double, isRate: Boolean = false) {
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf(Triple(label1, value1, Green), Triple(label2, value2, Coral), Triple(label3, value3, Purple)).forEach { (label, value, color) ->
                 Column(Modifier.weight(1f)) {
                     Text(label, color = Muted, fontFamily = Poppins, fontSize = 10.sp)
-                    Text(if (isRate && label == label3) "${String.format(Locale.US, "%.1f", value)}%" else "₹${money(value)}", color = color, fontFamily = LuxurySerif, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    val animated = remember(label) { androidx.compose.animation.core.Animatable(0f) }
+                    androidx.compose.runtime.LaunchedEffect(label, value) {
+                        animated.snapTo(0f)
+                        animated.animateTo(value.toFloat(), androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                    }
+                    Text(if (isRate && label == label3) "${String.format(Locale.US, "%.1f", animated.value)}%" else "₹${money(animated.value.toDouble())}", color = color, fontFamily = LuxurySerif, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
         }
@@ -2393,7 +2969,7 @@ private fun AnalyticsSummaryCard(label1: String, value1: Double, label2: String,
 }
 
 @Composable
-private fun AnalyticsTrendChart(items: List<ExpenseEntity>) {
+private fun AnalyticsTrendChart(items: List<ExpenseEntity>, animationKey: String) {
     val days = (6 downTo 0).map { offset ->
         val day = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -offset) }
         val start = java.util.Calendar.getInstance().apply { timeInMillis = day.timeInMillis; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
@@ -2406,12 +2982,13 @@ private fun AnalyticsTrendChart(items: List<ExpenseEntity>) {
         days.forEach { (label, value) ->
             Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                 val targetBarHeight = (100f * (value / max).toFloat()).coerceAtLeast(if (value > 0) 7f else 3f)
-                val animatedBarHeight by androidx.compose.animation.core.animateDpAsState(
-                    targetValue = targetBarHeight.dp,
-                    animationSpec = androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                    label = "trendBar-$label"
-                )
-                Text(if (value > 0) "${(value / 1000).let { String.format(Locale.US, "%.1f", it) }}k" else "–", color = Muted, fontFamily = Poppins, fontSize = 8.sp, maxLines = 1)
+                val barAnimation = remember(label) { androidx.compose.animation.core.Animatable(0f) }
+                androidx.compose.runtime.LaunchedEffect(animationKey, targetBarHeight) {
+                    barAnimation.snapTo(0f)
+                    barAnimation.animateTo(targetBarHeight, androidx.compose.animation.core.tween(850, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                }
+                val animatedBarHeight = barAnimation.value.dp
+                AnimatedAnalyticsCompactNumber(value / 1000.0, animationKey, color = Muted)
                 Spacer(Modifier.height(5.dp))
                 Box(Modifier.fillMaxWidth(0.68f).height(animatedBarHeight).clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)).background(if (value > 0) Purple else Color(0xFFF0E9E3)))
                 Spacer(Modifier.height(7.dp)); Text(label, color = Muted, fontFamily = Poppins, fontSize = 9.sp)
@@ -2599,7 +3176,11 @@ private fun BudgetsPage(
                             cursorColor = Color(0xFFE85D32)
                         )
                     )
-                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                        modifier = Modifier.background(Color.White)
+                    ) {
                         (listOf("Overall") + categories).forEach { option ->
                             DropdownMenuItem(
                                 text = { Text(option) },
@@ -2679,21 +3260,663 @@ private fun CategoriesPage(items: List<ExpenseEntity>) {
 }
 
 @Composable
-private fun MerchantsPage(items: List<ExpenseEntity>) {
-    val merchants = items.filter { it.transactionType == "EXPENSE" }
-        .groupBy { it.merchant }.mapValues { entry -> entry.value.sumOf { it.amount } }
-        .toList().sortedByDescending { it.second }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Merchant groups", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold) }
-        items(merchants) { (merchant, total) ->
-            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(merchant, color = Ink, fontWeight = FontWeight.SemiBold)
-                    Text("₹${money(total)}", color = Coral)
+private fun MerchantsPage(
+    items: List<ExpenseEntity>,
+    onGroup: (Set<String>, String) -> Unit
+) {
+    var selectedTab by remember { mutableStateOf("Merchant") }
+    var searchText by remember { mutableStateOf("") }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedMerchants by remember { mutableStateOf(setOf<String>()) }
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf("Food & Dining") }
+    var categoryExpanded by remember { mutableStateOf(false) }
+    var openedMerchant by remember { mutableStateOf<String?>(null) }
+
+    val merchantTransactions = remember(items) {
+        items.filter { it.transactionType.equals("EXPENSE", true) }
+            .groupBy { normalizeMerchantName(it.merchant) }
+            .filterKeys { it.isNotBlank() }
+    }
+    val merchantNames = remember(merchantTransactions) {
+        merchantTransactions.mapValues { (_, txns) ->
+            txns.firstOrNull()?.merchant?.ifBlank { txns.firstOrNull()?.receiver.orEmpty() }.orEmpty()
+        }
+    }
+    val filteredMerchants = merchantTransactions.keys
+        .filter { key ->
+            val displayName = merchantNames[key].orEmpty()
+            searchText.isBlank() || displayName.contains(searchText, true) ||
+                    merchantTransactions[key].orEmpty().any { it.category.contains(searchText, true) }
+        }
+        .sortedBy { merchantNames[it].orEmpty().lowercase(Locale.getDefault()) }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            "Merchant Rules",
+            color = Ink,
+            fontFamily = LuxurySerif,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            "Assign a category once. Future SMS transactions from these merchants will use it automatically.",
+            color = Muted,
+            fontFamily = LuxurySerif,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+
+        OutlinedTextField(
+            value = searchText,
+            onValueChange = { searchText = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Search merchants", color = Muted) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Muted) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                focusedBorderColor = Color(0xFFE85D32),
+                unfocusedBorderColor = Color(0xFFF0D7C5),
+                focusedTextColor = Ink,
+                unfocusedTextColor = Ink,
+                cursorColor = Purple
+            )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Categories", "Merchant").forEach { tab ->
+                val active = selectedTab == tab
+                Surface(
+                    modifier = Modifier.weight(1f).clickable {
+                        selectedTab = tab
+                        selectionMode = false
+                        selectedMerchants = emptySet()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) Purple else Color.White,
+                    border = BorderStroke(1.dp, if (active) Purple else Color(0xFFF0D7C5))
+                ) {
+                    Text(
+                        tab,
+                        modifier = Modifier.padding(vertical = 11.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        color = if (active) Color.White else Ink,
+                        fontFamily = LuxurySerif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
                 }
             }
         }
+
+        if (selectionMode && selectedTab == "Merchant") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${selectedMerchants.size} selected", color = Ink, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    selectedMerchants = if (selectedMerchants.size == filteredMerchants.size)
+                        emptySet() else filteredMerchants.toSet()
+                }) { Text("Select all", color = Purple) }
+                TextButton(onClick = {
+                    selectedMerchants = emptySet()
+                    selectionMode = false
+                }) { Text("Clear", color = Purple) }
+            }
+        }
+
+        if (selectedTab == "Merchant") {
+            // "Other" is the app's Uncategorized bucket. Blank and legacy
+            // "Uncategorized" values are displayed under the same "Other" heading.
+            val categoryForMerchant = merchantTransactions.mapValues { (_, txns) ->
+                val mostCommon = txns.groupingBy {
+                    it.category.trim().ifBlank { "Other" }
+                }.eachCount().maxByOrNull { it.value }?.key ?: "Other"
+
+                if (mostCommon.equals("Uncategorized", ignoreCase = true) ||
+                    mostCommon.isBlank()
+                ) "Other" else mostCommon
+            }
+            val uncategorizedKeys = filteredMerchants.filter {
+                categoryForMerchant[it].isNullOrBlank() ||
+                        categoryForMerchant[it].equals("Other", ignoreCase = true) ||
+                        categoryForMerchant[it].equals("Uncategorized", ignoreCase = true)
+            }
+            val categorizedGroups = filteredMerchants
+                .filter { it !in uncategorizedKeys }
+                .groupBy { categoryForMerchant[it].orEmpty() }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(bottom = 12.dp)
+            ) {
+                item(key = "merchant_uncategorized_title") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryIconBadge(category = "Other", size = 30.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Other",
+                            modifier = Modifier.weight(1f),
+                            color = Ink,
+                            fontFamily = LuxurySerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp
+                        )
+                        Text("${uncategorizedKeys.size} merchants", color = Muted, fontSize = 11.sp)
+                    }
+                }
+                if (uncategorizedKeys.isEmpty()) {
+                    item(key = "merchant_uncategorized_empty") {
+                        Text("No merchants in Other", color = Muted, fontSize = 12.sp)
+                    }
+                }
+                items(uncategorizedKeys, key = { "uncat_$it" }) { key ->
+                    val txns = merchantTransactions[key].orEmpty()
+                    val displayName = merchantNames[key].orEmpty().ifBlank { key }
+                    val checked = key in selectedMerchants
+                    Card(
+                        modifier = Modifier.fillMaxWidth().combinedClickable(
+                            onClick = {
+                                if (selectionMode) {
+                                    selectedMerchants = if (checked) selectedMerchants - key else selectedMerchants + key
+                                } else openedMerchant = key
+                            },
+                            onLongClick = {
+                                selectionMode = true
+                                selectedMerchants = selectedMerchants + key
+                            }
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (checked) Color(0xFFFFEFE5) else Color.White),
+                        border = if (checked) BorderStroke(1.dp, Purple) else null
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (selectionMode) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { value ->
+                                        selectedMerchants = if (value) selectedMerchants + key else selectedMerchants - key
+                                        if (selectedMerchants.isEmpty()) selectionMode = false
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = Purple)
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(displayName, color = Ink, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("${txns.size} transaction${if (txns.size == 1) "" else "s"}", color = Muted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                            }
+                            if (!selectionMode) Icon(Icons.Default.ChevronRight, contentDescription = "View transactions", tint = Muted)
+                        }
+                    }
+                }
+
+                categorizedGroups.forEach { (categoryName, keys) ->
+                    item(key = "merchant_category_$categoryName") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CategoryIconBadge(category = categoryName, size = 30.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                categoryName,
+                                modifier = Modifier.weight(1f),
+                                color = Ink,
+                                fontFamily = LuxurySerif,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
+                            )
+                            Text("${keys.size} merchants", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                    items(keys, key = { "merchant_${categoryName}_$it" }) { key ->
+                        val txns = merchantTransactions[key].orEmpty()
+                        val displayName = merchantNames[key].orEmpty().ifBlank { key }
+                        val checked = key in selectedMerchants
+                        Card(
+                            modifier = Modifier.fillMaxWidth().combinedClickable(
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedMerchants = if (checked) selectedMerchants - key else selectedMerchants + key
+                                    } else openedMerchant = key
+                                },
+                                onLongClick = {
+                                    selectionMode = true
+                                    selectedMerchants = selectedMerchants + key
+                                }
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = if (checked) Color(0xFFFFEFE5) else Color.White),
+                            border = if (checked) BorderStroke(1.dp, Purple) else null
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selectionMode) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { value ->
+                                            selectedMerchants = if (value) selectedMerchants + key else selectedMerchants - key
+                                            if (selectedMerchants.isEmpty()) selectionMode = false
+                                        },
+                                        colors = CheckboxDefaults.colors(checkedColor = Purple)
+                                    )
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(displayName, color = Ink, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    Text("${txns.size} transaction${if (txns.size == 1) "" else "s"}", color = Muted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                }
+                                if (!selectionMode) Icon(Icons.Default.ChevronRight, contentDescription = "View transactions", tint = Muted)
+                            }
+                        }
+                    }
+                }
+                if (filteredMerchants.isEmpty()) {
+                    item(key = "merchant_empty") { Text("No merchants found", color = Muted, modifier = Modifier.padding(16.dp)) }
+                }
+            }
+        } else {
+            val categoryGroups = merchantTransactions.keys
+                .groupBy { key ->
+                    val mostCommon = merchantTransactions[key].orEmpty()
+                        .groupingBy { it.category.trim().ifBlank { "Other" } }
+                        .eachCount().maxByOrNull { it.value }?.key ?: "Other"
+                    if (mostCommon.equals("Uncategorized", ignoreCase = true) ||
+                        mostCommon.isBlank()
+                    ) "Other" else mostCommon
+                }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(bottom = 12.dp)
+            ) {
+                categoryGroups.forEach { (categoryName, keys) ->
+                    val visibleKeys = keys.filter { key ->
+                        searchText.isBlank() || merchantNames[key].orEmpty().contains(searchText, true)
+                    }
+                    if (visibleKeys.isNotEmpty()) {
+                        item(key = "category_$categoryName") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CategoryIconBadge(category = categoryName, size = 30.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    categoryName,
+                                    modifier = Modifier.weight(1f),
+                                    color = Ink,
+                                    fontFamily = LuxurySerif,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp
+                                )
+                                Text("${visibleKeys.size} merchants", color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                        items(visibleKeys, key = { "cat_${categoryName}_$it" }) { key ->
+                            val txns = merchantTransactions[key].orEmpty()
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable { openedMerchant = key },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White)
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(merchantNames[key].orEmpty().ifBlank { key }, color = Ink, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        Text("${txns.size} transaction${if (txns.size == 1) "" else "s"}", color = Muted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    }
+                                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Muted)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectionMode && selectedMerchants.isNotEmpty() && selectedTab == "Merchant") {
+            Button(
+                onClick = { showGroupDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Purple)
+            ) {
+                Icon(Icons.Default.Category, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Group (${selectedMerchants.size})")
+            }
+        }
     }
+
+    if (showGroupDialog) {
+        AlertDialog(
+            onDismissRequest = { showGroupDialog = false },
+            containerColor = Color.White,
+            titleContentColor = Ink,
+            textContentColor = Ink,
+            title = { Text("Group merchants", color = Ink, fontFamily = LuxurySerif, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${selectedMerchants.size} merchant(s) will be assigned to:", color = Muted)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { categoryExpanded = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFE8D8CC)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = Ink
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                selectedCategory,
+                                modifier = Modifier.weight(1f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                                color = Ink,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp
+                            )
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose category", tint = Muted)
+                        }
+                        DropdownMenu(
+                            expanded = categoryExpanded,
+                            onDismissRequest = { categoryExpanded = false },
+                            modifier = Modifier
+                                .background(Color.White, RoundedCornerShape(10.dp))
+                                .heightIn(max = 250.dp)
+                                .widthIn(min = 220.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 250.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .background(Color.White)
+                            ) {
+                                (categories + items.map { it.category }.filter { it.isNotBlank() })
+                                    .distinct()
+                                    .forEach { option ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    option,
+                                                    color = Ink,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 12.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedCategory = option
+                                                categoryExpanded = false
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                        )
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onGroup(selectedMerchants.mapNotNull { merchantNames[it] }.toSet(), selectedCategory)
+                    showGroupDialog = false
+                    selectedMerchants = emptySet()
+                    selectionMode = false
+                }) { Text("Confirm", color = Purple) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGroupDialog = false }) { Text("Cancel", color = Muted) }
+            }
+        )
+    }
+
+    openedMerchant?.let { key ->
+        val txns = merchantTransactions[key].orEmpty()
+        MerchantTransactionsDialog(
+            merchantName = merchantNames[key].orEmpty().ifBlank { key },
+            transactions = txns,
+            onDismiss = { openedMerchant = null }
+        )
+    }
+}
+
+@Composable
+private fun CategoryTransactionsDialog(
+    categoryName: String,
+    transactions: List<ExpenseEntity>,
+    onDismiss: () -> Unit
+) {
+    val sortedTransactions = remember(transactions) {
+        transactions.sortedByDescending { it.transactionDate }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = Color.White,
+        titleContentColor = Ink,
+        textContentColor = Ink,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    categoryName,
+                    color = Ink,
+                    fontFamily = LuxurySerif,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "${sortedTransactions.size} transaction${if (sortedTransactions.size == 1) "" else "s"}",
+                    color = Muted,
+                    fontSize = 11.sp
+                )
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                items(sortedTransactions, key = { it.id }) { txn ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryIconBadge(category = txn.category, size = 34.dp)
+                        Column(Modifier.weight(1f).padding(start = 10.dp, end = 8.dp)) {
+                            Text(
+                                txn.receiver.ifBlank { txn.merchant.ifBlank { "Transaction" } },
+                                color = Ink,
+                                fontFamily = Poppins,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Text(
+                                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+                                    .format(Date(txn.transactionDate)),
+                                color = Muted,
+                                fontFamily = Poppins,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Text(
+                            (if (txn.transactionType.equals("INCOME", true)) "+₹" else "−₹") + money(txn.amount),
+                            color = if (txn.transactionType.equals("INCOME", true)) Green else Coral,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                    HorizontalDivider(color = Color(0xFFF0E6DF))
+                }
+                if (sortedTransactions.isEmpty()) {
+                    item {
+                        Text(
+                            "No transactions found for this category.",
+                            color = Muted,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Purple)
+            }
+        }
+    )
+}
+
+@Composable
+private fun MerchantTransactionsDialog(
+    merchantName: String,
+    transactions: List<ExpenseEntity>,
+    onDismiss: () -> Unit
+) {
+    var fromDate by remember { mutableStateOf<Long?>(null) }
+    var toDate by remember { mutableStateOf<Long?>(null) }
+    var showFromPicker by remember { mutableStateOf(false) }
+    var showToPicker by remember { mutableStateOf(false) }
+
+    val filtered = transactions.filter { txn ->
+        (fromDate == null || txn.transactionDate >= fromDate!!) &&
+                (toDate == null || txn.transactionDate < toDate!! + 86_400_000L)
+    }.sortedByDescending { it.transactionDate }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = Color.White,
+        titleContentColor = Ink,
+        textContentColor = Ink,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(merchantName, color = Ink, fontFamily = LuxurySerif, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                Text("${filtered.size} of ${transactions.size} transactions", color = Muted, fontSize = 11.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = { showFromPicker = true }, modifier = Modifier.weight(1f)) {
+                        Text(fromDate?.let { SimpleDateFormat("dd MMM yy", Locale.getDefault()).format(Date(it)) } ?: "From", maxLines = 1)
+                    }
+                    OutlinedButton(onClick = { showToPicker = true }, modifier = Modifier.weight(1f)) {
+                        Text(toDate?.let { SimpleDateFormat("dd MMM yy", Locale.getDefault()).format(Date(it)) } ?: "To", maxLines = 1)
+                    }
+                    IconButton(onClick = { fromDate = null; toDate = null }) {
+                        Icon(Icons.Default.FilterAltOff, contentDescription = "Clear date filter", tint = Purple)
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    items(filtered, key = { it.id }) { txn ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(txn.receiver.ifBlank { txn.merchant }, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    "${txn.category} · ${SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(txn.transactionDate))}",
+                                    color = Muted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Text(
+                                (if (txn.transactionType.equals("INCOME", true)) "+₹" else "−₹") + money(txn.amount),
+                                color = if (txn.transactionType.equals("INCOME", true)) Green else Coral,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        }
+                        HorizontalDivider(color = Color(0xFFF0E6DF))
+                    }
+                    if (filtered.isEmpty()) item {
+                        Text("No transactions in this date range.", color = Muted, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = Purple) } }
+    )
+
+    if (showFromPicker) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = fromDate)
+        DatePickerDialog(
+            onDismissRequest = { showFromPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    fromDate = state.selectedDateMillis
+                    showFromPicker = false
+                }) { Text("Apply", color = Purple) }
+            },
+            dismissButton = { TextButton(onClick = { showFromPicker = false }) { Text("Cancel") } },
+            colors = DatePickerDefaults.colors(containerColor = Color.White)
+        ) { DatePicker(state) }
+    }
+
+    if (showToPicker) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = toDate)
+        DatePickerDialog(
+            onDismissRequest = { showToPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    toDate = state.selectedDateMillis
+                    showToPicker = false
+                }) { Text("Apply", color = Purple) }
+            },
+            dismissButton = { TextButton(onClick = { showToPicker = false }) { Text("Cancel") } },
+            colors = DatePickerDefaults.colors(containerColor = Color.White)
+        ) { DatePicker(state) }
+    }
+}
+
+private fun normalizeMerchantName(value: String): String =
+    value.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
+private fun saveMerchantCategoryRule(context: Context, merchant: String, category: String) {
+    val normalized = normalizeMerchantName(merchant)
+    if (normalized.isBlank() || category.isBlank()) return
+    context.getSharedPreferences("merchant_categories", Context.MODE_PRIVATE)
+        .edit { putString(normalized, category.trim()) }
+}
+
+private fun findMerchantCategoryRule(context: Context, merchant: String): String? {
+    val normalized = normalizeMerchantName(merchant)
+    if (normalized.isBlank()) return null
+    return context.getSharedPreferences("merchant_categories", Context.MODE_PRIVATE)
+        .getString(normalized, null)
 }
 
 @Composable
@@ -2837,13 +4060,14 @@ class BankSmsReceiver : BroadcastReceiver() {
                     val body = parts.joinToString(separator = "") { it.messageBody.orEmpty() }
                     val timestamp = parts.minOfOrNull { it.timestampMillis } ?: System.currentTimeMillis()
                     val parsed = SmsParser.parse(sender, body) ?: continue
+                    val savedCategory = findMerchantCategoryRule(context, parsed.merchant)
 
                     val db = ExpenseDatabase.get(context)
                     val expense = ExpenseEntity(
                         amount = parsed.amount,
                         merchant = parsed.merchant,
                         receiver = parsed.receiver,
-                        category = parsed.category,
+                        category = savedCategory ?: parsed.category,
                         transactionType = parsed.type,
                         paymentMethod = "UPI / Bank SMS",
                         bankName = detectBankName(sender, body),
@@ -3018,7 +4242,8 @@ private fun scanRecentSms(
                 amount = parsed.amount,
                 merchant = learned?.first ?: parsed.merchant,
                 receiver = learned?.first ?: parsed.receiver,
-                category = learned?.second ?: parsed.category,
+                category = findMerchantCategoryRule(activity, learned?.first ?: parsed.merchant)
+                    ?: learned?.second ?: parsed.category,
                 transactionType = parsed.type,
                 paymentMethod = "UPI / Bank SMS",
                 bankName = bankName,
